@@ -1,0 +1,87 @@
+name: photo-platform
+
+services:
+  db:
+    image: ${REGISTRY:-}postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks:
+      - backend-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mongo:
+    image: ${REGISTRY:-}mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongodata:/data/db
+    networks:
+      - backend-net
+    healthcheck:
+      test:
+        ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./project
+      args:
+        REGISTRY: ${REGISTRY:-}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: docker
+      PORT: 5000
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      MONGO_URI: mongodb://mongo:27017/photo_platform
+      JWT_SECRET: ${JWT_SECRET:?Укажите JWT_SECRET в файле .env}
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+    networks:
+      - backend-net
+      - frontend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./photo-client
+      args:
+        REGISTRY: ${REGISTRY:-}
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - frontend-net
+
+volumes:
+  pgdata:
+  mongodata:
+
+networks:
+  backend-net:
+    internal: true
+  frontend-net:
